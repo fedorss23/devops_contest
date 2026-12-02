@@ -3,3 +3,6 @@ mock_test-backend.py
 *.env
 *__pycache__
 sweep.sh
+quality.json
+results.txt
+run.json
