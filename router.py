@@ -60,7 +60,7 @@ class Backend:
 
 backends = [Backend(i, u) for i, u in enumerate(BACKEND_URLS)]
 client: httpx.AsyncClient = None
-sticky: "OrderedDict[int, int]" = OrderedDict()
+sticky: "OrderedDict[int, int]" = OrderedDict()  # ключ диалога -> idx бэкенда
 
 
 def total_inflight() -> int:
@@ -109,26 +109,13 @@ def affinity_key(body):
 def pick(key):
     pool = [b for b in backends if b.healthy] or backends
 
-    inflight = total_inflight()
-    spec_allowed = bool(SPEC_IDX) and inflight < LOW_LOAD
-
-    if not spec_allowed:
-        normal_pool = [b for b in pool if not b.spec]
-        if normal_pool:
-            pool = normal_pool
-
     least = min(pool, key=lambda b: b.load)
     chosen = None
 
-    if spec_allowed:
-        spec = [b for b in pool if b.spec]
-        if spec:
-            chosen = min(spec, key=lambda b: b.load)
-
-    if chosen is None and key is not None:
+    if key is not None:
         idx = sticky.get(key)
 
-        if idx is not None:
+        if idx is not None and 0 <= idx < len(backends):
             pref = backends[idx]
 
             if (
@@ -365,7 +352,7 @@ async def proxy(request: Request, path: str):
             headers={"Retry-After": "1"},
         )
 
-    est = len(body) // 3  
+    est = len(body) // 3  # грубая оценка токенов промпта
     b = pick(affinity_key(data if isinstance(data, dict) else body))
     b.inflight += 1
     b.total += 1

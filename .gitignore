@@ -7,3 +7,4 @@ sweep.sh
 *results.txt
 *run*.json
 *.log
+test*
