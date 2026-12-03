@@ -40,6 +40,14 @@ MAX_BATCHED="${MAX_BATCHED:-4096}"
 GPU_UTIL="${GPU_UTIL:-0.90}"
 KV_DTYPE="${KV_DTYPE:-auto}"                    
 WAIT_SECONDS="${WAIT_SECONDS:-900}"           
+SPEC_BACKENDS="${SPEC_BACKENDS:-1}"
+LOW_LOAD="${LOW_LOAD:-2}"
+SPEC_MODEL="${SPEC_MODEL:-Qwen/Qwen3-0.6B}"
+SPEC_TOKENS="${SPEC_TOKENS:-4}"
+SPEC_GPU_UTIL="${SPEC_GPU_UTIL:-0.85}"
+
+export SPEC_BACKENDS
+export LOW_LOAD
 export MAX_INFLIGHT="${MAX_INFLIGHT:-256}"
 
 if ! python3 -c "import vllm" 2>/dev/null; then
@@ -54,23 +62,39 @@ fi
 python3 -c "import fastapi, uvicorn, httpx" 2>/dev/null || pip install -q fastapi uvicorn httpx
 echo "[run] Installation completed in $(( $(date +%s) - T0 )) s"
 
-COMMON=(--served-model-name qwen3-8b --dtype half --quantization awq
-        --max-model-len "$MAX_LEN" --gpu-memory-utilization "$GPU_UTIL"
-        --max-num-seqs "$MAX_NUM_SEQS" --max-num-batched-tokens "$MAX_BATCHED"
-        --enable-prefix-caching --host 127.0.0.1)
+COMMON=(
+  --served-model-name qwen3-8b
+  --dtype half
+  --quantization awq
+  --max-model-len "$MAX_LEN"
+  --max-num-seqs "$MAX_NUM_SEQS"
+  --max-num-batched-tokens "$MAX_BATCHED"
+  --enable-prefix-caching
+  --host 127.0.0.1
+)
+
 [ -n "$ATTN" ] && COMMON+=(--attention-backend "$ATTN")
-[ "$KV_DTYPE" != "auto" ] && COMMON+=(--kv-cache-dtype "$KV_DTYPE")
+
+[ "$KV_DTYPE" != "auto" ] && \
+  COMMON+=(--kv-cache-dtype "$KV_DTYPE")
 
 CUDA_VISIBLE_DEVICES=0 setsid nohup vllm serve "$MODEL" \
   "${COMMON[@]}" \
+  --gpu-memory-utilization "$GPU_UTIL" \
   --port 8001 \
   > "$LOGS/vllm_gpu0.log" 2>&1 &
+
 PID0=$!
+
+SPEC_CONFIG="{\"method\":\"draft_model\",\"model\":\"$SPEC_MODEL\",\"num_speculative_tokens\":$SPEC_TOKENS}"
 
 CUDA_VISIBLE_DEVICES=1 setsid nohup vllm serve "$MODEL" \
   "${COMMON[@]}" \
+  --gpu-memory-utilization "$SPEC_GPU_UTIL" \
+  --speculative-config "$SPEC_CONFIG" \
   --port 8002 \
   > "$LOGS/vllm_gpu1.log" 2>&1 &
+
 PID1=$!
 
 PORT=8000 setsid nohup python3 "$ROOT/router.py" \
