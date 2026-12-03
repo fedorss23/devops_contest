@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import time
-from collections import OrderedDict
 from contextlib import asynccontextmanager
 
 import httpx
@@ -20,7 +19,7 @@ BACKEND_URLS = [
 ]
 
 MAX_INFLIGHT = int(os.environ.get("MAX_INFLIGHT", "256"))
-AFFINITY_SLACK = float(os.environ.get("AFFINITY_SLACK", "6"))
+AFFINITY_SLACK = int(os.environ.get("AFFINITY_SLACK", "0"))
 MODEL_NAME = os.environ.get("MODEL_NAME", "qwen3-8b")
 REWRITE_MODEL = os.environ.get("REWRITE_MODEL", "1") == "1"
 MODEL_ALIASES = [
@@ -28,16 +27,7 @@ MODEL_ALIASES = [
     for a in os.environ.get("MODEL_ALIASES", "").split(",")
     if a.strip()
 ]
-
-SPEC_IDX = {
-    int(x) for x in os.environ.get("SPEC_BACKENDS", "").split(",") if x.strip()
-}
-LOW_LOAD = int(os.environ.get("LOW_LOAD", "2"))
-SPEC_PENALTY = float(os.environ.get("SPEC_PENALTY", "1.3"))
-TOKEN_UNIT = float(os.environ.get("TOKEN_UNIT", "4000"))
-STICKY_MAX = 50000
-
-ROUTER_VERSION = "v5-sticky-lowload-spec"
+ROUTER_VERSION = "v4-no-spec"
 DEBUG = os.environ.get("ROUTER_DEBUG") == "1"
 
 
@@ -46,28 +36,20 @@ class Backend:
         self.idx = idx
         self.url = url
         self.inflight = 0
-        self.tok = 0
         self.total = 0
         self.healthy = False
         self.last_ok = 0.0
-        self.spec = idx in SPEC_IDX
-
-    @property
-    def load(self) -> float:
-        l = self.inflight + self.tok / TOKEN_UNIT
-        return l * SPEC_PENALTY if self.spec else l
 
 
 backends = [Backend(i, u) for i, u in enumerate(BACKEND_URLS)]
 client: httpx.AsyncClient = None
-sticky: "OrderedDict[int, int]" = OrderedDict()  # ключ диалога -> idx бэкенда
 
 
 def total_inflight() -> int:
     return sum(b.inflight for b in backends)
 
 
-def affinity_key(body):
+def affinity_key(body: bytes):
     try:
         data = body if isinstance(body, dict) else json.loads(body)
     except Exception:
@@ -76,6 +58,8 @@ def affinity_key(body):
     try:
         if "messages" in data:
             parts = []
+            seen_user = False
+
             for m in data["messages"]:
                 role = m.get("role")
                 content = m.get("content")
@@ -85,8 +69,9 @@ def affinity_key(body):
 
                 if role == "system":
                     parts.append(content)
-                elif role == "user":
+                elif role == "user" and not seen_user:
                     parts.append(content)
+                    seen_user = True
                     break
 
             text = "\x00".join(parts)
@@ -94,6 +79,7 @@ def affinity_key(body):
             p = data.get("prompt", "")
             text = p if isinstance(p, str) else json.dumps(p)
             text = text[:512]
+
     except Exception:
         return None
 
@@ -101,7 +87,10 @@ def affinity_key(body):
         return None
 
     return int.from_bytes(
-        hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest(),
+        hashlib.blake2b(
+            text.encode("utf-8"),
+            digest_size=8,
+        ).digest(),
         "big",
     )
 
@@ -109,32 +98,15 @@ def affinity_key(body):
 def pick(key):
     pool = [b for b in backends if b.healthy] or backends
 
-    least = min(pool, key=lambda b: b.load)
-    chosen = None
+    least = min(pool, key=lambda b: b.inflight)
 
     if key is not None:
-        idx = sticky.get(key)
+        pref = pool[key % len(pool)]
 
-        if idx is not None and 0 <= idx < len(backends):
-            pref = backends[idx]
+        if pref.inflight <= least.inflight + AFFINITY_SLACK:
+            return pref
 
-            if (
-                pref in pool
-                and pref.load <= least.load + AFFINITY_SLACK
-            ):
-                chosen = pref
-
-    if chosen is None:
-        chosen = least
-
-    if key is not None:
-        sticky[key] = chosen.idx
-        sticky.move_to_end(key)
-
-        while len(sticky) > STICKY_MAX:
-            sticky.popitem(last=False)
-
-    return chosen
+    return least
 
 
 async def health_loop():
@@ -213,16 +185,13 @@ async def stats():
     return {
         "version": ROUTER_VERSION,
         "total_inflight": total_inflight(),
-        "sticky_size": len(sticky),
         "backends": [
             {
                 "idx": b.idx,
                 "url": b.url,
                 "inflight": b.inflight,
-                "load": round(b.load, 2),
                 "total": b.total,
                 "healthy": b.healthy,
-                "spec": b.spec,
             }
             for b in backends
         ],
@@ -230,7 +199,7 @@ async def stats():
 
 
 class ProxiedResponse(Response):
-    def __init__(self, upstream, backend, status_code, headers, est):
+    def __init__(self, upstream, backend, status_code, headers):
         self.status_code = status_code
         self.background = None
         self.raw_headers = [
@@ -239,7 +208,6 @@ class ProxiedResponse(Response):
         ]
         self.upstream = upstream
         self.backend = backend
-        self.est = est
 
     async def __call__(self, scope, receive, send):
         released = False
@@ -250,7 +218,6 @@ class ProxiedResponse(Response):
             if not released:
                 released = True
                 self.backend.inflight -= 1
-                self.backend.tok -= self.est
 
         pump_task = watch_task = None
         t_start = time.time()
@@ -352,11 +319,9 @@ async def proxy(request: Request, path: str):
             headers={"Retry-After": "1"},
         )
 
-    est = len(body) // 3  # грубая оценка токенов промпта
     b = pick(affinity_key(data if isinstance(data, dict) else body))
     b.inflight += 1
     b.total += 1
-    b.tok += est
 
     try:
         req = client.build_request(
@@ -370,7 +335,6 @@ async def proxy(request: Request, path: str):
 
     except Exception as e:
         b.inflight -= 1
-        b.tok -= est
 
         return JSONResponse(
             {
@@ -393,7 +357,12 @@ async def proxy(request: Request, path: str):
         headers["cache-control"] = "no-cache"
         headers["x-accel-buffering"] = "no"
 
-    return ProxiedResponse(upstream, b, upstream.status_code, headers, est)
+    return ProxiedResponse(
+        upstream,
+        b,
+        upstream.status_code,
+        headers,
+    )
 
 
 @app.post("/v1/chat/completions")
