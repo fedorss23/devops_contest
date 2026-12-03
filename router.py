@@ -11,18 +11,23 @@ from fastapi.responses import JSONResponse, Response
 
 BACKEND_URLS = [
     u.strip().rstrip("/")
-    for u in os.environ.get("BACKENDS", "http://127.0.0.1:8001,http://127.0.0.1:8002").split(",")
+    for u in os.environ.get(
+        "BACKENDS",
+        "http://127.0.0.1:8001,http://127.0.0.1:8002",
+    ).split(",")
     if u.strip()
 ]
 
-SPEC_BACKEND = int(os.environ.get("SPEC_BACKEND", "1"))
-SPEC_LOAD_MAX = int(os.environ.get("SPEC_LOAD_MAX", "1"))
 MAX_INFLIGHT = int(os.environ.get("MAX_INFLIGHT", "256"))
 AFFINITY_SLACK = int(os.environ.get("AFFINITY_SLACK", "6"))
 MODEL_NAME = os.environ.get("MODEL_NAME", "qwen3-8b")
 REWRITE_MODEL = os.environ.get("REWRITE_MODEL", "1") == "1"
-MODEL_ALIASES = [a.strip() for a in os.environ.get("MODEL_ALIASES", "").split(",") if a.strip()]
-ROUTER_VERSION = "v3-model-rewrite"
+MODEL_ALIASES = [
+    a.strip()
+    for a in os.environ.get("MODEL_ALIASES", "").split(",")
+    if a.strip()
+]
+ROUTER_VERSION = "v4-no-spec"
 DEBUG = os.environ.get("ROUTER_DEBUG") == "1"
 
 
@@ -82,19 +87,16 @@ def affinity_key(body: bytes):
         return None
 
     return int.from_bytes(
-        hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest(),
-        "big"
+        hashlib.blake2b(
+            text.encode("utf-8"),
+            digest_size=8,
+        ).digest(),
+        "big",
     )
 
 
 def pick(key):
     pool = [b for b in backends if b.healthy] or backends
-
-    if 0 <= SPEC_BACKEND < len(backends):
-        spec = backends[SPEC_BACKEND]
-
-        if spec in pool and total_inflight() < SPEC_LOAD_MAX:
-            return spec
 
     least = min(pool, key=lambda b: b.inflight)
 
@@ -131,7 +133,10 @@ async def lifespan(app: FastAPI):
 
     client = httpx.AsyncClient(
         timeout=httpx.Timeout(None, connect=10.0),
-        limits=httpx.Limits(max_connections=1024, max_keepalive_connections=256),
+        limits=httpx.Limits(
+            max_connections=1024,
+            max_keepalive_connections=256,
+        ),
     )
 
     task = asyncio.create_task(health_loop())
@@ -152,7 +157,7 @@ async def health():
     return JSONResponse(
         {
             "status": "ok" if ok else "unavailable",
-            "backends": [b.healthy for b in backends]
+            "backends": [b.healthy for b in backends],
         },
         status_code=200 if ok else 503,
     )
@@ -167,9 +172,10 @@ async def models():
                 "id": name,
                 "object": "model",
                 "created": int(time.time()),
-                "owned_by": "vllm"
+                "owned_by": "vllm",
             }
-            for name in [MODEL_NAME] + [a for a in MODEL_ALIASES if a != MODEL_NAME]
+            for name in [MODEL_NAME]
+            + [a for a in MODEL_ALIASES if a != MODEL_NAME]
         ],
     }
 
@@ -185,7 +191,7 @@ async def stats():
                 "url": b.url,
                 "inflight": b.inflight,
                 "total": b.total,
-                "healthy": b.healthy
+                "healthy": b.healthy,
             }
             for b in backends
         ],
@@ -220,7 +226,7 @@ class ProxiedResponse(Response):
             await send({
                 "type": "http.response.start",
                 "status": self.status_code,
-                "headers": self.raw_headers
+                "headers": self.raw_headers,
             })
 
             async def pump():
@@ -228,13 +234,13 @@ class ProxiedResponse(Response):
                     await send({
                         "type": "http.response.body",
                         "body": chunk,
-                        "more_body": True
+                        "more_body": True,
                     })
 
                 await send({
                     "type": "http.response.body",
                     "body": b"",
-                    "more_body": False
+                    "more_body": False,
                 })
 
             async def watch():
@@ -249,7 +255,7 @@ class ProxiedResponse(Response):
 
             done, _ = await asyncio.wait(
                 {pump_task, watch_task},
-                return_when=asyncio.FIRST_COMPLETED
+                return_when=asyncio.FIRST_COMPLETED,
             )
 
             if DEBUG:
@@ -262,20 +268,20 @@ class ProxiedResponse(Response):
                 print(
                     f"[router] Request to backend {self.backend.idx} "
                     f"completed in {time.time() - t_start:.2f}s: {reason}",
-                    flush=True
+                    flush=True,
                 )
 
         finally:
             release()
 
-            for t in (pump_task, watch_task):
-                if t is not None and not t.done():
-                    t.cancel()
+            for task in (pump_task, watch_task):
+                if task is not None and not task.done():
+                    task.cancel()
 
-            for t in (pump_task, watch_task):
-                if t is not None:
+            for task in (pump_task, watch_task):
+                if task is not None:
                     try:
-                        await t
+                        await task
                     except BaseException:
                         pass
 
@@ -293,7 +299,11 @@ async def proxy(request: Request, path: str):
     except Exception:
         data = None
 
-    if REWRITE_MODEL and isinstance(data, dict) and data.get("model") != MODEL_NAME:
+    if (
+        REWRITE_MODEL
+        and isinstance(data, dict)
+        and data.get("model") != MODEL_NAME
+    ):
         data["model"] = MODEL_NAME
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
 
@@ -302,7 +312,7 @@ async def proxy(request: Request, path: str):
             {
                 "error": {
                     "message": "server is busy, retry later",
-                    "type": "rate_limit_exceeded"
+                    "type": "rate_limit_exceeded",
                 }
             },
             status_code=429,
@@ -318,7 +328,7 @@ async def proxy(request: Request, path: str):
             "POST",
             b.url + path,
             content=body,
-            headers={"content-type": "application/json"}
+            headers={"content-type": "application/json"},
         )
 
         upstream = await client.send(req, stream=True)
@@ -330,21 +340,29 @@ async def proxy(request: Request, path: str):
             {
                 "error": {
                     "message": f"backend {b.idx} unavailable: {e!r}",
-                    "type": "bad_gateway"
+                    "type": "bad_gateway",
                 }
             },
             status_code=502,
         )
 
     headers = {
-        "content-type": upstream.headers.get("content-type", "application/json")
+        "content-type": upstream.headers.get(
+            "content-type",
+            "application/json",
+        )
     }
 
     if "text/event-stream" in headers["content-type"]:
         headers["cache-control"] = "no-cache"
         headers["x-accel-buffering"] = "no"
 
-    return ProxiedResponse(upstream, b, upstream.status_code, headers)
+    return ProxiedResponse(
+        upstream,
+        b,
+        upstream.status_code,
+        headers,
+    )
 
 
 @app.post("/v1/chat/completions")
@@ -364,5 +382,5 @@ if __name__ == "__main__":
         app,
         host="0.0.0.0",
         port=int(os.environ.get("PORT", "8000")),
-        log_level="warning"
+        log_level="warning",
     )

@@ -11,25 +11,28 @@ mkdir -p "$LOGS"
 
 CFG_FILE="${CONFIG:-$ROOT/.8b.env}"
 if [ -f "$CFG_FILE" ]; then
-  while IFS='=' read -r k v; do
-    k="${k//[[:space:]]/}"                                 
+   while IFS='=' read -r k v; do
+    k="${k//[[:space:]]/}"
     case "$k" in ""|\#*) continue ;; esac
-    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue      
-    v="${v%%#*}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%\"}"; v="${v#\"}"
-    [ -z "${!k+x}" ] && export "$k=$v"
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    v="${v%%#*}"
+    v="${v%"${v##*[![:space:]]}"}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    v="${v%\"}"
+    v="${v#\"}"
+
+    if [[ ! -v $k ]]; then
+      export "$k=$v"
+    fi
   done < "$CFG_FILE"
 fi
 
 
 MODEL_LOCAL="${MODEL_LOCAL:-/kaggle/input/qwen3-8b-awq}"
-DRAFT_LOCAL="${DRAFT_LOCAL:-/kaggle/input/qwen3-0-6b}"
 if [ -d "$MODEL_LOCAL" ]; then MODEL="$MODEL_LOCAL"; else MODEL="${MODEL:-Qwen/Qwen3-8B-AWQ}"; fi
-if [ -d "$DRAFT_LOCAL" ]; then DRAFT="$DRAFT_LOCAL"; else DRAFT="${DRAFT:-Qwen/Qwen3-0.6B}"; fi
 
 WHEELS="${WHEELS:-/kaggle/input/vllm-wheels}"
 VLLM_VERSION="${VLLM_VERSION:-}"      
-USE_SPEC="${USE_SPEC:-1}"                    
-SPEC_TOKENS="${SPEC_TOKENS:-4}"
 ATTN="${ATTN:-TRITON_ATTN}"                     
 MAX_LEN="${MAX_LEN:-8192}"
 MAX_NUM_SEQS="${MAX_NUM_SEQS:-48}"
@@ -58,21 +61,20 @@ COMMON=(--served-model-name qwen3-8b --dtype half --quantization awq
 [ -n "$ATTN" ] && COMMON+=(--attention-backend "$ATTN")
 [ "$KV_DTYPE" != "auto" ] && COMMON+=(--kv-cache-dtype "$KV_DTYPE")
 
-CUDA_VISIBLE_DEVICES=0 setsid nohup vllm serve "$MODEL" "${COMMON[@]}" --port 8001 \
+CUDA_VISIBLE_DEVICES=0 setsid nohup vllm serve "$MODEL" \
+  "${COMMON[@]}" \
+  --port 8001 \
   > "$LOGS/vllm_gpu0.log" 2>&1 &
 PID0=$!
 
-SPEC_ARGS=()
-SPEC_IDX=-1
-if [ "$USE_SPEC" = "1" ]; then
-  SPEC_ARGS=(--speculative-config "{\"method\":\"draft_model\",\"model\":\"$DRAFT\",\"num_speculative_tokens\":$SPEC_TOKENS}")
-  SPEC_IDX=1
-fi
-CUDA_VISIBLE_DEVICES=1 setsid nohup vllm serve "$MODEL" "${COMMON[@]}" "${SPEC_ARGS[@]}" --port 8002 \
+CUDA_VISIBLE_DEVICES=1 setsid nohup vllm serve "$MODEL" \
+  "${COMMON[@]}" \
+  --port 8002 \
   > "$LOGS/vllm_gpu1.log" 2>&1 &
 PID1=$!
 
-SPEC_BACKEND="$SPEC_IDX" PORT=8000 setsid nohup python3 "$ROOT/router.py" > "$LOGS/router.log" 2>&1 &
+PORT=8000 setsid nohup python3 "$ROOT/router.py" \
+  > "$LOGS/router.log" 2>&1 &
 PIDR=$!
 
 echo "[run] Waiting for the server to become ready (up to $WAIT_SECONDS s). Logs: $LOGS"
