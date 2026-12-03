@@ -7,7 +7,7 @@ LOGS="${LOGS:-/kaggle/working/logs}"
 DRY_RUN="${DRY_RUN:-0}"
 [ "$DRY_RUN" = "1" ] || mkdir -p "$LOGS"
 
-CFG_FILE="${CONFIG:-$ROOT/config_30b.env}"
+CFG_FILE="${CONFIG:-$ROOT/.30b.env}"
 if [ -f "$CFG_FILE" ]; then
   while IFS='=' read -r k v; do
     k="${k//[[:space:]]/}"
