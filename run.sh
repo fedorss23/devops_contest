@@ -58,7 +58,6 @@ COMMON=(--served-model-name qwen3-8b --dtype half --quantization awq
         --max-model-len "$MAX_LEN" --gpu-memory-utilization "$GPU_UTIL"
         --max-num-seqs "$MAX_NUM_SEQS" --max-num-batched-tokens "$MAX_BATCHED"
         --enable-prefix-caching --host 127.0.0.1)
-[ -n "$ATTN" ] && COMMON+=(--attention-backend "$ATTN")
 [ "$KV_DTYPE" != "auto" ] && COMMON+=(--kv-cache-dtype "$KV_DTYPE")
 
 CUDA_VISIBLE_DEVICES=0 setsid nohup vllm serve "$MODEL" \

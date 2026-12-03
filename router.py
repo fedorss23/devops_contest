@@ -19,7 +19,7 @@ BACKEND_URLS = [
 ]
 
 MAX_INFLIGHT = int(os.environ.get("MAX_INFLIGHT", "256"))
-AFFINITY_SLACK = int(os.environ.get("AFFINITY_SLACK", "6"))
+AFFINITY_SLACK = int(os.environ.get("AFFINITY_SLACK", "0"))
 MODEL_NAME = os.environ.get("MODEL_NAME", "qwen3-8b")
 REWRITE_MODEL = os.environ.get("REWRITE_MODEL", "1") == "1"
 MODEL_ALIASES = [
