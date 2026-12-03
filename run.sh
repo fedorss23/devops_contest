@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOGS="${LOGS:-/kaggle/working/logs}"
 
 if [ "${MODEL_SIZE:-8b}" = "30b" ]; then
-  exec bash "$ROOT/run_30b.sh"
+  exec bash "$ROOT/run30b.sh"
 fi
 mkdir -p "$LOGS"
 
