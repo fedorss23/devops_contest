@@ -109,7 +109,7 @@ def pick(key):
     pool = [b for b in backends if b.healthy] or backends
 
     least = min(pool, key=lambda b: b.load)
-    chosen = None
+    chosen = least
     reason = "least_loaded"
 
     if key is not None:
