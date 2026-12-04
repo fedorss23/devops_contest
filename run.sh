@@ -65,19 +65,14 @@ echo "[run] vLLM version: $CUR"
 python3 -c "import fastapi, uvicorn, httpx" 2>/dev/null || pip install -q fastapi uvicorn httpx
 echo "[run] Installation completed in $(( $(date +%s) - T0 )) s"
 
-SPEC_MODE="${SPEC_MODE:-ngram}"
+SPEC_MODE="${SPEC_MODE:-qwen3-0.6b}"
 SPEC_K="${SPEC_K:-4}"
 SPEC_ARGS=()
 case "$SPEC_MODE" in
-  ngram)
+  qwen-0.6b)
+    DRAFT_MODEL="${DRAFT_LOCAL:-/kaggle/input/qwen3-0-6b}"
     SPEC_ARGS=(--speculative-config
-      "{\"method\":\"ngram\",\"num_speculative_tokens\":${SPEC_K},\"prompt_lookup_max\":${SPEC_LOOKUP_MAX:-4},\"prompt_lookup_min\":${SPEC_LOOKUP_MIN:-2}${SPEC_DISABLE_BATCH:+,\"disable_by_batch_size\":${SPEC_DISABLE_BATCH}}}")
-    ;;
-  draft)
-    DRAFT_LOCAL="${DRAFT_LOCAL:-/kaggle/input/qwen3-0-6b}"
-    if [ -d "$DRAFT_LOCAL" ]; then DRAFT="$DRAFT_LOCAL"; else DRAFT="${DRAFT:-Qwen/Qwen3-0.6B}"; fi
-    SPEC_ARGS=(--speculative-config
-      "{\"model\":\"${DRAFT}\",\"num_speculative_tokens\":${SPEC_K}}")
+      "{\"model\":\"${DRAFT_MODEL}\",\"num_speculative_tokens\":${SPEC_K}}")
     ;;
   *)
     SPEC_MODE=off
