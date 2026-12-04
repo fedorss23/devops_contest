@@ -69,7 +69,7 @@ SPEC_MODE="${SPEC_MODE:-qwen3-0.6b}"
 SPEC_K="${SPEC_K:-4}"
 SPEC_ARGS=()
 case "$SPEC_MODE" in
-  qwen-0.6b)
+  qwen3-0.6b)
     DRAFT_MODEL="${DRAFT_LOCAL:-/kaggle/input/qwen3-0-6b}"
     SPEC_ARGS=(--speculative-config
       "{\"model\":\"${DRAFT_MODEL}\",\"num_speculative_tokens\":${SPEC_K}}")
