@@ -45,8 +45,12 @@ MAX_BATCHED="${MAX_BATCHED:-2048}"
 GPU_UTIL="${GPU_UTIL:-0.90}"
 KV_DTYPE="${KV_DTYPE:-auto}"
 WAIT_SECONDS="${WAIT_SECONDS:-900}"
+TOKEN_UNIT="${TOKEN_UNIT:-4000}"
+AFFINITY_SLACK="${AFFINITY_SLACK:-6}"
+MAX_INFLIGHT="${MAX_INFLIGHT:-256}"
+ROUTER_DEBUG="${ROUTER_DEBUG:-0}"
 
-export MAX_INFLIGHT="${MAX_INFLIGHT:-256}"
+export TOKEN_UNIT AFFINITY_SLACK MAX_INFLIGHT ROUTER_DEBUG
 
 installed_vllm() {
   python3 -c 'from importlib.metadata import version; print(version("vllm"))' 2>/dev/null || echo none

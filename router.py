@@ -21,18 +21,19 @@ BACKEND_URLS = [
 
 MAX_INFLIGHT = int(os.environ.get("MAX_INFLIGHT", "256"))
 AFFINITY_SLACK = float(os.environ.get("AFFINITY_SLACK", "6"))
+TOKEN_UNIT = float(os.environ.get("TOKEN_UNIT", "4000"))
+
 MODEL_NAME = os.environ.get("MODEL_NAME", "qwen3-8b")
 REWRITE_MODEL = os.environ.get("REWRITE_MODEL", "1") == "1"
+
 MODEL_ALIASES = [
     a.strip()
     for a in os.environ.get("MODEL_ALIASES", "").split(",")
     if a.strip()
 ]
 
-TOKEN_UNIT = float(os.environ.get("TOKEN_UNIT", "4000"))
 STICKY_MAX = 50000
-
-ROUTER_VERSION = "v6-sticky-lowload"
+ROUTER_VERSION = "v7-sticky-lowload-no-spec"
 DEBUG = os.environ.get("ROUTER_DEBUG") == "1"
 
 
@@ -69,6 +70,7 @@ def affinity_key(body):
     try:
         if "messages" in data:
             parts = []
+
             for m in data["messages"]:
                 role = m.get("role")
                 content = m.get("content")
@@ -87,6 +89,7 @@ def affinity_key(body):
             p = data.get("prompt", "")
             text = p if isinstance(p, str) else json.dumps(p)
             text = text[:512]
+
     except Exception:
         return None
 
@@ -94,22 +97,30 @@ def affinity_key(body):
         return None
 
     return int.from_bytes(
-        hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest(),
+        hashlib.blake2b(
+            text.encode("utf-8"),
+            digest_size=8,
+        ).digest(),
         "big",
     )
 
 
 def pick(key):
     pool = [b for b in backends if b.healthy] or backends
+
     least = min(pool, key=lambda b: b.load)
     chosen = None
+    reason = "least_loaded"
 
     if key is not None:
         idx = sticky.get(key)
+
         if idx is not None:
             pref = backends[idx]
+
             if pref in pool and pref.load <= least.load + AFFINITY_SLACK:
                 chosen = pref
+                reason = "sticky"
 
     if chosen is None:
         chosen = least
@@ -117,8 +128,18 @@ def pick(key):
     if key is not None:
         sticky[key] = chosen.idx
         sticky.move_to_end(key)
+
         while len(sticky) > STICKY_MAX:
             sticky.popitem(last=False)
+
+    if DEBUG:
+        print(
+            f"[router] selected={chosen.idx} reason={reason} "
+            f"loads={[round(b.load, 2) for b in backends]} "
+            f"inflight={[b.inflight for b in backends]} "
+            f"tokens={[b.tok for b in backends]}",
+            flush=True,
+        )
 
     return chosen
 
@@ -338,7 +359,11 @@ async def proxy(request: Request, path: str):
         )
 
     est = len(body) // 3
-    b = pick(affinity_key(data if isinstance(data, dict) else body))
+
+    b = pick(
+        affinity_key(data if isinstance(data, dict) else body)
+    )
+
     b.inflight += 1
     b.total += 1
     b.tok += est
@@ -378,7 +403,13 @@ async def proxy(request: Request, path: str):
         headers["cache-control"] = "no-cache"
         headers["x-accel-buffering"] = "no"
 
-    return ProxiedResponse(upstream, b, upstream.status_code, headers, est)
+    return ProxiedResponse(
+        upstream,
+        b,
+        upstream.status_code,
+        headers,
+        est,
+    )
 
 
 @app.post("/v1/chat/completions")
