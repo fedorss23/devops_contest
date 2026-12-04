@@ -71,7 +71,7 @@ SPEC_ARGS=()
 case "$SPEC_MODE" in
   ngram)
     SPEC_ARGS=(--speculative-config
-      "{\"method\":\"ngram\",\"num_speculative_tokens\":${SPEC_K},\"prompt_lookup_max\":4,\"prompt_lookup_min\":2}")
+      "{\"method\":\"ngram\",\"num_speculative_tokens\":${SPEC_K},\"prompt_lookup_max\":${SPEC_LOOKUP_MAX:-4},\"prompt_lookup_min\":${SPEC_LOOKUP_MIN:-2}${SPEC_DISABLE_BATCH:+,\"disable_by_batch_size\":${SPEC_DISABLE_BATCH}}}")
     ;;
   draft)
     DRAFT_LOCAL="${DRAFT_LOCAL:-/kaggle/input/qwen3-0-6b}"
@@ -95,7 +95,7 @@ COMMON=(--served-model-name qwen3-8b --dtype half --quantization awq
 [ "$KV_DTYPE" != "auto" ] && COMMON+=(--kv-cache-dtype "$KV_DTYPE")
 
 PID0=""
-start_gpu0() {   
+start_gpu0() {
   CUDA_VISIBLE_DEVICES=0 setsid nohup vllm serve "$MODEL" \
     "${COMMON[@]}" "$@" --port 8001 \
     > "$LOGS/vllm_gpu0.log" 2>&1 &
