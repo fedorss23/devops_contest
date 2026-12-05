@@ -18,8 +18,7 @@ if [ -f "$CFG_FILE" ]; then
   done < "$CFG_FILE"
 fi
 
-MODEL_LOCAL="${MODEL_LOCAL:-/kaggle/input/qwen3-30b-a3b-gptq-int4}"
-if [ -d "$MODEL_LOCAL" ]; then MODEL="$MODEL_LOCAL"; else MODEL="${MODEL:-Qwen/Qwen3-30B-A3B-GPTQ-Int4}"; fi
+MODEL="${MODEL:-Qwen/Qwen3-30B-A3B-GPTQ-Int4}"
 WHEELS="${WHEELS:-/kaggle/input/vllm-wheels}"
 VLLM_VERSION="${VLLM_VERSION:-}"
 PARALLEL="${PARALLEL:-pp}"
